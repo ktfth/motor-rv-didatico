@@ -134,7 +134,7 @@ void MetricsServer::stop() noexcept {
 
   // Notifica o pipe para destravar o poll
   char dummy = 1;
-  (void)::write(stop_pipe_[1], &dummy, 1);
+  while (::write(stop_pipe_[1], &dummy, 1) < 0 && errno == EINTR) {}
 
   if (worker_thread_.joinable()) {
     worker_thread_.join();
@@ -174,7 +174,7 @@ void MetricsServer::poll_once(int timeout_ms) noexcept {
 
   if (pfds[1].revents & POLLIN) {
     char buf[16];
-    (void)::read(stop_pipe_[0], buf, sizeof(buf));
+    while (::read(stop_pipe_[0], buf, sizeof(buf)) < 0 && errno == EINTR) {}
     return;
   }
 

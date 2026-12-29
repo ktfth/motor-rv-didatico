@@ -32,6 +32,8 @@ class TcpIngressServer {
 
   [[nodiscard]] bool start(uint16_t port, std::span<core::Inbox*> inboxes) noexcept;
   void stop() noexcept;
+  // Sem novos recv: entrega frames já lidos e sinaliza fragmentos incompletos.
+  [[nodiscard]] Status drain_pending(uint64_t now_ns) noexcept;
   void poll_once(int timeout_ms, uint64_t now_ns) noexcept;
 
   [[nodiscard]] bool is_running() const noexcept { return listen_fd_ >= 0; }

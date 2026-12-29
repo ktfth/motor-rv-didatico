@@ -67,6 +67,67 @@ core::PartitionCapacity capacidade_teste() {
   return c;
 }
 
+TEST(ChaosRecovery, PrazoExpiradoNaoConfirmaEscritaPendente) {
+  DirTemp dt;
+  WalOptions opts{};
+  opts.dir = dt.path();
+  PwriteBackend backend;
+  rv::wal::testing::FaultBackend delayed{backend};
+  Wal wal{delayed};
+  ASSERT_TRUE(wal.open(opts).is_ok());
+  delayed.hold(1);
+  const auto eventos = gera_sessao(2026, 10);
+  const auto& ev = eventos.front();
+  ASSERT_TRUE(wal.append(ev.tmpl, {ev.bytes, ev.len}, 1).is_ok());
+  ASSERT_TRUE(wal.force_commit(2).is_ok());
+  EXPECT_TRUE(wal.await_durable(Lsn{1}, 1).is_error());
+  EXPECT_TRUE(wal.halted());
+  EXPECT_EQ(wal.durable_lsn().v, 0u);
+}
+
+TEST(ChaosRecovery, CriacaoExclusivaERetomadaPreservamPrefixo) {
+  DirTemp dt;
+  WalOptions opts{};
+  opts.dir = dt.path();
+  PwriteBackend backend;
+  Wal wal{backend};
+  ASSERT_TRUE(wal.open(opts).is_ok());
+  ASSERT_NE(::fcntl(wal.segment().fd(), F_GETFL) & O_DSYNC, 0);
+  const auto eventos = gera_sessao(2026, 10);
+  ASSERT_GE(eventos.size(), 2u);
+  const auto& first = eventos.front();
+  ASSERT_TRUE(wal.append(first.tmpl, {first.bytes, first.len}, 1).is_ok());
+  ASSERT_TRUE(wal.force_commit(2).is_ok());
+  wal.close();
+  EXPECT_TRUE(wal.open(opts).is_error());
+
+  for (uint64_t n : {1u, 2u}) {
+    std::vector<std::byte> mem(16u << 20);
+    Arena arena{mem.data(), mem.size()};
+    core::PartitionState state{};
+    ASSERT_TRUE(state.init(arena, PartitionId{0}, capacidade_teste()));
+    Metrics metrics{};
+    WalTail tail{};
+    auto rep = recover(state, arena, metrics, dt.path(), PartitionId{0}, tail);
+    ASSERT_TRUE(rep.is_ok());
+    ASSERT_EQ(rep->stop_reason, ReplayStopReason::Clean);
+    ASSERT_EQ(rep->last_valid_lsn.v, n);
+    ASSERT_EQ(rep->records_applied + rep->records_rejected, n);
+    ASSERT_EQ(tail.next_lsn.v, n + 1);
+    ASSERT_TRUE(wal.open(opts, &tail).is_ok());
+    EXPECT_NE(::fcntl(wal.segment().fd(), F_GETFL) & O_DSYNC, 0);
+    EXPECT_EQ(wal.durable_lsn().v, n);
+    if (n == 1) {
+      const auto& next = eventos[1];
+      auto result = wal.append(next.tmpl, {next.bytes, next.len}, 3);
+      ASSERT_TRUE(result.is_ok());
+      EXPECT_EQ(result->lsn.v, 2u);
+      ASSERT_TRUE(wal.force_commit(4).is_ok());
+    }
+    wal.close();
+  }
+}
+
 // I8, I11, I12 — Recuperação limpa produz exatamente o mesmo estado
 TEST(ChaosRecovery, ReplayDeterministaSemCrash) {
   DirTemp dt;
@@ -174,7 +235,7 @@ TEST(ChaosRecovery, CaudaRasgadaRecuperaAteUltimoValido) {
   EXPECT_EQ(g2_end_lsn, 10u);
 
   char seg_path[256]{};
-  std::strncpy(seg_path, wal.segment().path(), sizeof(seg_path) - 1);
+  std::snprintf(seg_path, sizeof(seg_path), "%s", wal.segment().path());
   wal.close();
 
   // Simulamos cauda rasgada truncando no meio do primeiro registro do segundo grupo
@@ -385,7 +446,7 @@ TEST(ChaosRecovery, CorrupcaoCrcNoMeioDoSegmentoInterrompeReplay) {
   EXPECT_EQ(wal.durable_lsn().v, 20u);
 
   char seg_path[256]{};
-  std::strncpy(seg_path, wal.segment().path(), sizeof(seg_path) - 1);
+  std::snprintf(seg_path, sizeof(seg_path), "%s", wal.segment().path());
   wal.close();
 
   // Localiza o registro 10 varrendo os WalHdrs a partir de kSegmentHdrBytes
@@ -426,6 +487,8 @@ TEST(ChaosRecovery, CorrupcaoCrcNoMeioDoSegmentoInterrompeReplay) {
   EXPECT_EQ(r_rec->stop_reason, ReplayStopReason::BadCrc)
       << "identificou a violação de integridade por CRC";
   EXPECT_EQ(s.applied_lsn.v, 9u);
+  EXPECT_FALSE(tail.clean);
+  EXPECT_TRUE(wal.open(opts, &tail).is_error());
 }
 
 // I8 — Violação de contiguidade de LSN (salto) é rejeitada
@@ -449,7 +512,7 @@ TEST(ChaosRecovery, SaltoDeLsnRejeitadoDeterminante) {
   ASSERT_TRUE(wal.force_commit(20'000).is_ok());
 
   char seg_path[256]{};
-  std::strncpy(seg_path, wal.segment().path(), sizeof(seg_path) - 1);
+  std::snprintf(seg_path, sizeof(seg_path), "%s", wal.segment().path());
   wal.close();
 
   // Localiza o registro 8 e altera seu LSN para 12 (criando uma lacuna sem 8, 9, 10, 11)
@@ -673,7 +736,7 @@ TEST(ChaosRecovery, BlocoTruncadoAposUltimoRegistroValido) {
   EXPECT_EQ(wal.durable_lsn().v, 8u);
 
   char seg_path[256]{};
-  std::strncpy(seg_path, wal.segment().path(), sizeof(seg_path) - 1);
+  std::snprintf(seg_path, sizeof(seg_path), "%s", wal.segment().path());
   const uint64_t offset_final = wal.segment_offset();
   wal.close();
 

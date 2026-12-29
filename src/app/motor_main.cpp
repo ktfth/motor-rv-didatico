@@ -2,10 +2,14 @@
 //
 // Integra:
 //   - Pipeline de ingress de rede (framing SBE, decodificação e roteamento por CPF/CNPJ)
-//   - N partições single-writer pinadas com shared-nothing (ADR-0005)
+//   - N partições com um único escritor no loop atual
 //   - Persistência nativa de WAL com io_uring (IORING_SETUP_SINGLE_ISSUER |
 //   IORING_SETUP_DEFER_TASKRUN)
 //   - Fechamento determinístico e validação contábil de integridade (I1..I13)
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -32,6 +36,7 @@
 #include "ingress/simulator.hpp"
 #include "ingress/tcp_server.hpp"
 #include "wal/io_uring_backend.hpp"
+#include "wal/recovery.hpp"
 #include "wal/wal.hpp"
 
 namespace {
@@ -40,6 +45,11 @@ std::atomic<bool> g_rodando{true};
 
 void trata_sinal(int) {
   g_rodando.store(false, std::memory_order_relaxed);
+}
+
+uint64_t agora_ns() {
+  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 struct ParticaoServidor {
@@ -57,7 +67,7 @@ struct ParticaoServidor {
   std::unique_ptr<rv::wal::UringWal> wal;
   std::unique_ptr<rv::core::Partition<rv::wal::UringWal>> loop;
 
-  bool monta(uint16_t part_id, const std::string& dir_wal) {
+  bool monta(uint16_t part_id, const std::string& dir_wal, bool retomar) {
     id = part_id;
     rv::core::PartitionCapacity c{};
     if (!estado.init(arena, rv::PartitionId{id}, c)) return false;
@@ -80,7 +90,17 @@ struct ParticaoServidor {
     opts.segment_bytes = 64u << 20;
 
     wal = std::make_unique<rv::wal::UringWal>(backend);
-    auto st_wal = wal->open(opts);
+    rv::wal::WalTail tail{};
+    if (retomar) {
+      auto rep = rv::wal::recover(estado, arena, metricas, opts.dir, opts.partition, tail);
+      if (!rep || rep->fatal_err != rv::Err::Ok ||
+          rep->stop_reason != rv::wal::ReplayStopReason::Clean || tail.epoch == 0 ||
+          !tail.clean || tail.next_lsn.v != estado.applied_lsn.v + 1) {
+        std::fprintf(stderr, "ERRO: recuperação incompleta na partição %u. WAL preservado.\n", id);
+        return false;
+      }
+    }
+    auto st_wal = wal->open(opts, retomar ? &tail : nullptr);
     if (!st_wal.is_ok()) {
       std::fprintf(stderr, "ERRO: falha ao abrir WAL na partição %u: código=%d\n", id,
                    static_cast<int>(st_wal.code()));
@@ -100,6 +120,7 @@ void print_usage(const char* prog) {
   std::printf("uso: %s [opções]\n", prog);
   std::printf("  --particoes N      número de partições (potência de 2, padrão: 4)\n");
   std::printf("  --dir-wal DIR      diretório base dos arquivos WAL (padrão: /tmp/motor-rv-wal)\n");
+  std::printf("  --retomar          recupera um WAL existente sem repetir a simulação\n");
   std::printf("  --metrics-port P   porta HTTP de métricas e healthz (padrão: 9100, 0=desativa)\n");
   std::printf("  --ingress-port P   porta TCP SBE em loopback (padrão: 0=desativa)\n");
   std::printf(
@@ -120,6 +141,7 @@ int main(int argc, char** argv) {
   uint16_t metrics_port = 9100;
   uint16_t ingress_port = 0;
   bool modo_servidor = false;
+  bool retomar = false;
   uint32_t dias = 1;
   uint32_t negocios_por_dia = 5000;
   uint32_t investidores = 500;
@@ -133,6 +155,8 @@ int main(int argc, char** argv) {
       num_particoes = static_cast<uint32_t>(std::stoul(argv[++i]));
     } else if (a == "--dir-wal" && tem) {
       dir_wal = argv[++i];
+    } else if (a == "--retomar") {
+      retomar = true;
     } else if (a == "--metrics-port" && tem) {
       metrics_port = static_cast<uint16_t>(std::stoul(argv[++i]));
     } else if (a == "--ingress-port" && tem) {
@@ -161,7 +185,27 @@ int main(int argc, char** argv) {
   std::signal(SIGINT, trata_sinal);
   std::signal(SIGTERM, trata_sinal);
 
-  std::filesystem::create_directories(dir_wal);
+  if (!retomar) std::filesystem::create_directories(dir_wal);
+  // A trava cobre a leitura e toda a vida do escritor, inclusive o intervalo antes de open().
+  struct DirectoryLock {
+    int fd;
+    ~DirectoryLock() { if (fd >= 0) ::close(fd); }
+  } lock{::open(dir_wal.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
+  if (lock.fd < 0 || ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0) {
+    std::fprintf(stderr, "ERRO: diretório WAL ausente ou em uso.\n");
+    return 2;
+  }
+  uint32_t segmentos = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir_wal)) {
+    if (entry.path().extension() == ".wal") ++segmentos;
+  }
+  // O escritor atual usa exatamente um segmento por partição.
+  if (segmentos != (retomar ? num_particoes : 0u)) {
+    std::fprintf(stderr, "ERRO: encontrados %u segmentos para %u partições. "
+                         "Confira --retomar e --particoes ou use um novo --dir-wal.\n",
+                 segmentos, num_particoes);
+    return 2;
+  }
 
   std::printf("==================================================================\n");
   std::printf("  motor-rv: Servidor de Renda Variável (Marco M3)\n");
@@ -178,7 +222,7 @@ int main(int argc, char** argv) {
 
   for (uint16_t i = 0; i < num_particoes; ++i) {
     auto p = std::make_unique<ParticaoServidor>();
-    if (!p->monta(i, dir_wal)) {
+    if (!p->monta(i, dir_wal, retomar)) {
       std::fprintf(stderr, "ERRO: falha ao inicializar partição %u\n", i);
       return 2;
     }
@@ -214,7 +258,7 @@ int main(int argc, char** argv) {
       snap.last_lsn = p->wal->last_lsn().v;
       snap.durable_lsn = p->wal->durable_lsn().v;
       snap.custody_checksum = p->estado.custody_checksum();
-      snap.halted = (p->estado.flags & rv::core::PartitionState::kFlagReconDivergence) != 0;
+      snap.halted = p->loop->halted() || (p->estado.flags & rv::core::PartitionState::kFlagReconDivergence) != 0;
       snap.active_accounts = p->estado.account_index.size();
       snap.active_positions = p->estado.position_index.size();
       snap.apply_accepted = p->metricas.apply_accepted;
@@ -282,15 +326,15 @@ int main(int argc, char** argv) {
   std::vector<rv::ingress::Instrumento> instrumentos;
   std::vector<rv::ingress::DiaDePregao> calendario;
   std::string erro;
-  if (!rv::ingress::carrega_instrumentos(dados + "/instrumentos.csv", instrumentos, erro) ||
+  if (!retomar && (!rv::ingress::carrega_instrumentos(dados + "/instrumentos.csv", instrumentos, erro) ||
       !rv::ingress::carrega_calendario(dados + "/calendario-b3-2026.csv", 20260902, dias,
-                                       calendario, erro)) {
+                                       calendario, erro))) {
     std::fprintf(stderr, "ERRO: falha ao carregar dados de mercado: %s\n", erro.c_str());
     return 1;
   }
 
   std::vector<rv::ingress::EventoRoteado> eventos;
-  rv::ingress::gera(cfg_sim, instrumentos, calendario, eventos);
+  if (!retomar) rv::ingress::gera(cfg_sim, instrumentos, calendario, eventos);
   std::printf("\n==> Gerando carga determinística de ingress (%u pregões, %u negócios/dia)...\n",
               dias, negocios_por_dia);
   std::printf("  Total de eventos gerados: %zu\n", eventos.size());
@@ -304,6 +348,33 @@ int main(int argc, char** argv) {
 
   uint64_t ts_simulado = 1'000'000'000ULL;  // 1 segundo base
   uint64_t eventos_processados = 0;
+
+  auto avancar = [&](uint64_t now) {
+    for (auto& p : particoes) {
+      p->loop->poll(now);
+      if (p->loop->halted()) {
+        coletor.set_ready(false);
+        atualiza_metricas_coletor();
+        std::fprintf(stderr, "ERRO: partição %u parada.\n", p->id);
+        return false;
+      }
+    }
+    return true;
+  };
+  auto drenar = [&]() {
+    const uint64_t prazo = agora_ns() + 5'000'000'000ULL;
+    for (auto& p : particoes) {
+      while (p->inbox->peek() != nullptr) {
+        if (p->loop->halted() || agora_ns() >= prazo) return false;
+        p->loop->poll(agora_ns());
+      }
+      if (!p->loop->force_commit(agora_ns()).is_ok() ||
+          !p->wal->await_durable(p->wal->last_lsn(), prazo).is_ok()) return false;
+      p->loop->poll(agora_ns());  // publica o prefixo confirmado durante a espera
+      if (p->loop->halted()) return false;
+    }
+    return true;
+  };
 
   for (const auto& ev : eventos) {
     if (!g_rodando.load(std::memory_order_relaxed)) break;
@@ -321,13 +392,17 @@ int main(int argc, char** argv) {
 
     // Alimenta o pipeline de ingress com timestamp avançando
     ts_simulado += 25'000;  // avança 25 microssegundos por evento
-    (void)pipeline.feed(rv::ByteSpan{wire_buffer.data(), wire_buffer.size()}, ts_simulado);
-    tcp_ingress.poll_once(0, ts_simulado);
-
-    // Avança o loop de cada partição
-    for (auto& p : particoes) {
-      p->loop->poll(ts_simulado);
+    auto st = pipeline.feed(rv::ByteSpan{wire_buffer.data(), wire_buffer.size()}, ts_simulado);
+    if (st.code() == rv::Err::WouldBlock) {
+      const auto prazo = agora_ns() + 5'000'000'000ULL;
+      do {
+        if (agora_ns() >= prazo || !avancar(ts_simulado + 100'000)) return 4;
+        st = pipeline.feed({}, ts_simulado);
+      } while (st.code() == rv::Err::WouldBlock);
     }
+    if (st.is_error()) return 4;
+    tcp_ingress.poll_once(0, ts_simulado);
+    if (!avancar(ts_simulado)) return 4;
     eventos_processados++;
 
     if ((eventos_processados % 1000) == 0) {
@@ -336,13 +411,9 @@ int main(int argc, char** argv) {
   }
 
   // 5. Drenagem e sincronização final de commits de WAL
-  uint64_t ts_fim = ts_simulado + 200'000;  // avança além da janela de 100 µs
-  for (auto& p : particoes) {
-    while (p->inbox->peek() != nullptr) {
-      p->loop->poll(ts_fim);
-    }
-    (void)p->wal->force_commit(ts_fim);
-    (void)p->wal->reap();
+  if (!drenar()) {
+    std::fprintf(stderr, "ERRO: WAL pendente ou com falha na drenagem.\n");
+    return 4;
   }
 
   atualiza_metricas_coletor();
@@ -384,17 +455,33 @@ int main(int argc, char** argv) {
   }
   if (modo_servidor) {
     std::printf("==> Servidores ativos. Pressione Ctrl+C para encerrar...\n");
+    uint64_t proxima_coleta = 0;
     while (g_rodando.load(std::memory_order_relaxed)) {
-      const uint64_t now_ns =
-          static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                    std::chrono::steady_clock::now().time_since_epoch())
-                                    .count());
-      tcp_ingress.poll_once(10, now_ns);
-      for (auto& p : particoes) p->loop->poll(now_ns);
-      atualiza_metricas_coletor();
+      bool pendente = false;
+      for (const auto& p : particoes) {
+        if (p->inbox->peek() || p->wal->last_lsn().v != p->wal->durable_lsn().v) pendente = true;
+      }
+      tcp_ingress.poll_once(pendente ? 0 : 10, agora_ns());
+      const uint64_t now_ns = agora_ns();
+      if (!avancar(now_ns)) return 4;
+      if (now_ns >= proxima_coleta) {
+        atualiza_metricas_coletor();
+        proxima_coleta = now_ns + 100'000'000;
+      }
       if (!tcp_ingress.is_running()) std::this_thread::sleep_for(std::chrono::milliseconds(40));
     }
     std::printf("\n==> Sinal de parada recebido. Encerrando servidores...\n");
+  }
+  coletor.set_ready(false);
+  const auto prazo_tcp = agora_ns() + 5'000'000'000ULL;
+  auto tcp_status = tcp_ingress.drain_pending(agora_ns());
+  while (tcp_status.code() == rv::Err::WouldBlock && agora_ns() < prazo_tcp) {
+    if (!avancar(agora_ns())) return 4;
+    tcp_status = tcp_ingress.drain_pending(agora_ns());
+  }
+  if (!drenar() || tcp_status.is_error()) {
+    std::fprintf(stderr, "ERRO: falha na drenagem final.\n");
+    return 4;
   }
   metrics_server.stop();
   tcp_ingress.stop();

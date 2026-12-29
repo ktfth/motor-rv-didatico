@@ -9,6 +9,7 @@
 //   - Contrapressão quando o Inbox atinge saturação (WouldBlock)
 //   - Rejeição de mensagens malformadas ou com schemaId divergente
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <memory>
@@ -277,6 +278,43 @@ TEST_F(IngressPipelineTest, BroadcastComInboxCheioNaoPublicaParcialmente) {
   for (size_t i = 1; i < kNumPartitions; ++i) ASSERT_NE(inboxes_[i]->peek(), nullptr);
 }
 
+TEST_F(IngressPipelineTest, RecusaBlocoSemContaAntesDeRotear) {
+  SbeMessageHeader hdr{0, codec::TradeExecuted::kTemplateId, codec::kSchemaId, codec::kSchemaVersion};
+  const ByteSpan wire{reinterpret_cast<const std::byte*>(&hdr), sizeof(hdr)};
+  EXPECT_EQ(pipeline_->feed(wire, 1).code(), Err::ShortPayload);
+  EXPECT_EQ(pipeline_->stats().events_routed, 0u);
+}
+
+TEST_F(IngressPipelineTest, LoteGrandeFragmentadoPreservaOrdem) {
+  codec::TradeExecuted trade{};
+  trade.account = 11122233344ULL;
+  SbeMessageHeader hdr{trade.kBlockLength, trade.kTemplateId, codec::kSchemaId, codec::kSchemaVersion};
+  std::vector<std::byte> wire;
+  for (uint64_t i = 1; i <= 1000; ++i) {
+    trade.trade_id = i;
+    const size_t off = wire.size();
+    wire.resize(off + sizeof(hdr) + sizeof(trade));
+    std::memcpy(wire.data() + off, &hdr, sizeof(hdr));
+    std::memcpy(wire.data() + off + sizeof(hdr), &trade, sizeof(trade));
+  }
+  EXPECT_EQ(pipeline_->feed(wire, 1).code(), Err::OutOfRange);
+  EXPECT_EQ(pipeline_->stats().events_routed, 0u);
+  pipeline_->reset();
+  for (size_t i = 0; i < wire.size(); i += 16321) {
+    ASSERT_TRUE(pipeline_->feed({wire.data() + i, std::min<size_t>(16321, wire.size() - i)}, 2).is_ok());
+  }
+  ASSERT_TRUE(pipeline_->finish().is_ok());
+  const auto part = Partitioner(kNumPartitions).of(DocumentId{trade.account});
+  auto& inbox = *inboxes_[part.v];
+  for (uint64_t i = 1; i <= 1000; ++i) {
+    ASSERT_NE(inbox.peek(), nullptr);
+    std::memcpy(&trade, inbox.peek()->payload, sizeof(trade));
+    EXPECT_EQ(trade.trade_id, i);
+    inbox.pop();
+  }
+  EXPECT_EQ(inbox.peek(), nullptr);
+}
+
 TEST_F(IngressPipelineTest, ServidorTcpIsolaFragmentosDeClientesDistintos) {
   TcpIngressServer server;
   ASSERT_TRUE(server.start(0, inbox_ptrs_));
@@ -334,6 +372,23 @@ TEST_F(IngressPipelineTest, ServidorTcpIsolaFragmentosDeClientesDistintos) {
   }
   EXPECT_EQ(received, 2U);
   EXPECT_EQ(server.stats().ingress.events_routed, 2U);
+  // O cliente não envia nenhum byte depois da saturação.
+  const auto p = Partitioner(kNumPartitions).of(DocumentId{11122233344ULL});
+  while (inboxes_[p.v]->claim() != nullptr) inboxes_[p.v]->publish();
+  ASSERT_EQ(::send(first, one.data(), one.size(), MSG_NOSIGNAL), static_cast<ssize_t>(one.size()));
+  server.poll_once(100, 703);
+  ASSERT_GT(server.stats().ingress.backpressure_stalls, 0u);
+  inboxes_[p.v]->pop();
+  server.poll_once(0, 704);
+  server.poll_once(0, 705);
+  EXPECT_EQ(server.stats().ingress.events_routed, 3u);
+  ASSERT_EQ(::send(first, one.data(), one.size(), MSG_NOSIGNAL), static_cast<ssize_t>(one.size()));
+  server.poll_once(100, 706);
+  EXPECT_EQ(server.drain_pending(707).code(), Err::WouldBlock);
+  inboxes_[p.v]->pop();
+  EXPECT_TRUE(server.drain_pending(708).is_ok());
+  EXPECT_TRUE(server.drain_pending(709).is_ok());
+  EXPECT_EQ(server.stats().ingress.events_routed, 4u);
   ::close(first);
   ::close(second);
   server.poll_once(10, 703);

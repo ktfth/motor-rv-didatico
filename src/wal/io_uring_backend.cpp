@@ -149,7 +149,7 @@ uint32_t UringBackend::take_expected(uint64_t token) noexcept {
 }
 
 uint32_t UringBackend::reap(std::span<Completion> out) noexcept {
-  if (!open_ || out.empty()) return 0;
+  if (!open_ || inflight_ == 0 || out.empty()) return 0;
 
   uint32_t n = 0;
   for (int volta = 0; volta < 2; ++volta) {

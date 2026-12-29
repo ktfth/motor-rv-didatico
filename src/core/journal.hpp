@@ -42,6 +42,9 @@ concept Journal = requires(J j, uint16_t tmpl, ByteSpan payload, uint64_t ts_ns,
   // Colhe completions e avança `durable_lsn` em ordem FIFO (I9).
   { j.reap() } noexcept -> std::same_as<Status>;
 
+  // Submete mesmo antes do fim da janela. Uma conclusão assíncrona pode ficar pendente.
+  { j.force_commit(now_ns) } noexcept -> std::same_as<Status>;
+
   // O maior LSN cujo grupo — E TODOS OS ANTERIORES — completou. Monótono; nunca maior que
   // `last_lsn` (I9). É o portão do outbox (I10).
   { j.durable_lsn() } noexcept -> std::same_as<Lsn>;

@@ -78,6 +78,18 @@ bool TcpIngressServer::start(uint16_t port, std::span<core::Inbox*> inboxes) noe
   return true;
 }
 
+Status TcpIngressServer::drain_pending(uint64_t now_ns) noexcept {
+  for (auto& client : clients_) {
+    if (client->pipeline.pending_bytes() == 0) continue;
+    const Status retry = client->pipeline.feed({}, now_ns);
+    client->stalled = retry.code() == Err::WouldBlock;
+    if (retry.is_error()) return retry;
+    const Status end = client->pipeline.finish();
+    if (end.is_error()) return end;
+  }
+  return kOk;
+}
+
 void TcpIngressServer::stop() noexcept {
   for (auto& client : clients_) {
     add_stats(retired_.ingress, client->pipeline.stats());
@@ -118,6 +130,7 @@ void TcpIngressServer::poll_once(int timeout_ms, uint64_t now_ns) noexcept {
   size_t desc_count = 0;
   descriptors[desc_count++] = pollfd{listen_fd_, POLLIN, 0};
   for (const auto& client : clients_) {
+    if (client->stalled) timeout_ms = 0;
     descriptors[desc_count++] = pollfd{client->fd, static_cast<short>(POLLIN), 0};
   }
   const int ready = ::poll(descriptors.data(), static_cast<nfds_t>(desc_count), timeout_ms);
@@ -125,7 +138,7 @@ void TcpIngressServer::poll_once(int timeout_ms, uint64_t now_ns) noexcept {
     if (errno != EINTR) ++retired_.connection_errors;
     return;
   }
-  if (ready == 0) return;
+  // Mesmo sem bytes novos, uma fila pode ter liberado espaço para um frame retido.
   if ((descriptors[0].revents & POLLIN) != 0) accept_ready();
 
   std::array<std::byte, 16 * 1024> bytes{};

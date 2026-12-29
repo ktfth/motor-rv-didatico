@@ -29,6 +29,7 @@ const char* to_string(ReplayStopReason r) noexcept {
 Status SegmentReader::open(ByteSpan mapped, Lsn expected_first) noexcept {
   mapped_ = mapped;
   offset_ = kSegmentHdrBytes;
+  last_valid_lsn_ = {};
   resume_offset_ = kSegmentHdrBytes;
   stop_reason_ = ReplayStopReason::Clean;
 
@@ -94,22 +95,30 @@ Result<bool> SegmentReader::next(core::EventView& ev) noexcept {
     const uint64_t w0 = load_le<uint64_t>(mapped_.data() + offset_);
     if (w0 == 0) {
       if ((offset_ % block_size_) == 0) {
-        // Bloco alinhado com zeros: início da região pré-alocada/pré-zerada
+        // Um buraco antes de uma escrita posterior não pode ser reutilizado no mesmo epoch.
+        for (size_t i = offset_; i < mapped_.size(); ++i) {
+          if (mapped_[i] != std::byte{0}) {
+            stop_reason_ = ReplayStopReason::LsnGap;
+            return false;
+          }
+        }
         stop_reason_ = ReplayStopReason::Clean;
         return false;
       }
-      // Padding do grupo anterior: avança até a próxima fronteira de bloco
-      offset_ = pad_to_block(offset_, block_size_);
+      // Só zeros são padding válido. Não salte sobre uma cauda corrompida.
+      const auto end = pad_to_block(offset_, block_size_);
+      for (size_t i = offset_; i < end && i < mapped_.size(); ++i) {
+        if (mapped_[i] != std::byte{0}) {
+          stop_reason_ = ReplayStopReason::BadMagic;
+          return false;
+        }
+      }
+      offset_ = end;
       continue;
     }
 
     const uint32_t magic = load_le<uint32_t>(mapped_.data() + offset_);
     if (magic != kWalMagic) {
-      if ((offset_ % block_size_) != 0) {
-        // Lixo ou padding desalinhado: tenta o próximo bloco
-        offset_ = pad_to_block(offset_, block_size_);
-        continue;
-      }
       stop_reason_ = ReplayStopReason::BadMagic;
       return false;
     }

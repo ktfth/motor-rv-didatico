@@ -22,7 +22,7 @@ void GroupCommit::shutdown() noexcept {
   initialized_ = false;
 }
 
-Status GroupCommit::init(IoBackend& be, uint32_t block_size, uint64_t window_ns) noexcept {
+Status GroupCommit::init(IoBackend& be, uint32_t block_size, uint64_t window_ns, Lsn recovered) noexcept {
   shutdown();
   block_size_ = block_size;
   window_ns_ = window_ns;
@@ -34,7 +34,8 @@ Status GroupCommit::init(IoBackend& be, uint32_t block_size, uint64_t window_ns)
   head_ = 0;
   tail_ = 0;
   inflight_count_ = 0;
-  durable_lsn_ = {};
+  durable_lsn_ = recovered;
+  for (auto& slot : inflight_) slot = {};
   halted_ = false;
 
   MutBytes mut_bufs[kMaxBuffers]{};

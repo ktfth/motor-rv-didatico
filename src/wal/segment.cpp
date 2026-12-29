@@ -50,15 +50,15 @@ Status Segment::open_create(const char* dir, PartitionId part, Lsn first_lsn, ui
     return Status::fail(Err::InvalidArgument);
   }
 
-  int flags = O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC;
+  int flags = O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_DSYNC;
   if (direct) {
-    flags |= O_DIRECT | O_DSYNC;
+    flags |= O_DIRECT;
   }
 
   fd_ = ::open(path_, flags, 0644);
   if (fd_ < 0 && direct) {
     // Fallback se O_DIRECT for recusado pelo filesystem (e.g. tmpfs)
-    flags = O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC | O_DSYNC;
+    flags = O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_DSYNC;
     fd_ = ::open(path_, flags, 0644);
   }
   if (fd_ < 0) {
@@ -87,6 +87,15 @@ Status Segment::open_create(const char* dir, PartitionId part, Lsn first_lsn, ui
     return Status::fail(Err::IoError);
   }
 
+  // A entrada do diretório também precisa sobreviver antes do primeiro commit.
+  const int parent = ::open(dir ? dir : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  const bool synced = parent >= 0 && ::fsync(parent) == 0;
+  if (parent >= 0) ::close(parent);
+  if (!synced) {
+    close();
+    return Status::fail(Err::IoError);
+  }
+
   first_lsn_ = first_lsn;
   epoch_ = epoch;
   capacity_ = capacity_bytes;
@@ -102,14 +111,14 @@ Status Segment::open_existing(const char* path, bool direct) noexcept {
   std::strncpy(path_, path, sizeof(path_) - 1);
   path_[sizeof(path_) - 1] = '\0';
 
-  int flags = O_RDWR | O_CLOEXEC;
+  int flags = O_RDWR | O_CLOEXEC | O_DSYNC;
   if (direct) {
-    flags |= O_DIRECT | O_DSYNC;
+    flags |= O_DIRECT;
   }
 
   fd_ = ::open(path_, flags, 0644);
   if (fd_ < 0 && direct) {
-    flags = O_RDWR | O_CLOEXEC;
+    flags = O_RDWR | O_CLOEXEC | O_DSYNC;
     fd_ = ::open(path_, flags, 0644);
   }
   if (fd_ < 0) {

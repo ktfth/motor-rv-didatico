@@ -84,6 +84,10 @@ class Partition {
         if (!a) {
           // `WalFull` é contrapressão, não erro: o evento continua no ring e volta na próxima
           // volta. Nada foi consumido, nada foi aplicado — a falha é SEM EFEITO.
+          if (a.status().code() != Err::WalFull) {
+            parar_(a.status(), diario_.last_lsn());
+            break;
+          }
           ++metricas_.wal_full;
           break;
         }
@@ -99,18 +103,24 @@ class Partition {
       }
     }
 
-    (void)diario_.maybe_submit(now_ns);
-    (void)diario_.reap();
-    publicar_();
+    if (parado_) return aplicados;
+    const Status sub = diario_.maybe_submit(now_ns);
+    const Status done = diario_.reap();
+    if ((sub.is_error() && sub.code() != Err::WalFull) || done.is_error() || diario_.halted()) {
+      parar_(done.is_error() ? done : (sub.is_error() ? sub : Status::fail(Err::IoError)),
+             diario_.last_lsn());
+    } else {
+      publicar_();
+    }
     return aplicados;
   }
 
   // Fecha o grupo agora, sem esperar a janela. É o que o `EodMark` usa: o snapshot precisa ser
   // exato num LSN durável, e esperar 100 µs por educação não faz sentido uma vez por dia.
   [[nodiscard]] Status force_commit(uint64_t now_ns) noexcept {
-    const Status st = diario_.maybe_submit(now_ns);
-    (void)diario_.reap();
-    publicar_();
+    if (halted()) return Status::fail(Err::IoError);
+    const Status st = diario_.force_commit(now_ns);
+    if (st.is_ok()) publicar_();
     return st;
   }
 

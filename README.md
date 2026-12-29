@@ -27,6 +27,7 @@ implementação.
 | o que o motor promete e como isso é verificado | `docs/invariantes.md` |
 | a aritmética do domínio, com números conferidos | `tests/domain/golden/` |
 | como as camadas se encaixam | `docs/contratos-internos.md` |
+| reiniciar o servidor e preservar um WAL danificado | [Retomada e exportação](docs/wal.md#retomada-do-executável) |
 | o estado da máquina onde isto foi medido | `docs/ambiente.md` |
 
 ## Construir

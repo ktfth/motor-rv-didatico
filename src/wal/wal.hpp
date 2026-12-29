@@ -9,6 +9,9 @@
 //   - last_lsn() -> Lsn
 //   - halted() -> bool
 
+#include <chrono>
+#include <fcntl.h>
+#include <unistd.h>
 #include <cstdint>
 #include <memory>
 
@@ -43,6 +46,7 @@ struct WalTail {
   uint64_t resume_offset = kSegmentHdrBytes;
   uint32_t epoch = 0;
   Lsn next_lsn{};
+  bool clean = false;
 };
 
 template <class B = IoBackend>
@@ -63,7 +67,10 @@ class WalT {
     opts_ = opts;
     const uint32_t block = is_valid_block(opts.block_size) ? opts.block_size : kFallbackBlock;
 
-    if (resume_tail != nullptr && resume_tail->epoch != 0) {
+    if (resume_tail != nullptr) {
+      if (!resume_tail->clean || resume_tail->epoch == 0 || resume_tail->next_lsn.v == 0 ||
+          resume_tail->resume_offset < kSegmentHdrBytes || resume_tail->resume_offset % block != 0)
+        return Status::fail(Err::InvalidArgument);
       char seg_path[kMaxPathBytes]{};
       const uint32_t len = format_segment_path(seg_path, sizeof(seg_path), opts.dir, opts.partition,
                                                resume_tail->segment_first_lsn);
@@ -71,8 +78,14 @@ class WalT {
       Status st = segment_.open_existing(seg_path, opts.direct);
       if (!st.is_ok()) return st;
 
+      if (segment_.epoch() != resume_tail->epoch || segment_.block_size() != block ||
+          segment_.first_lsn().v != resume_tail->segment_first_lsn ||
+          ::fdatasync(segment_.fd()) != 0) {
+        segment_.close();
+        return Status::fail(Err::IoError);
+      }
       seg_offset_ = resume_tail->resume_offset;
-      last_lsn_ = resume_tail->next_lsn.v > 0 ? Lsn{resume_tail->next_lsn.v - 1} : Lsn{};
+      last_lsn_ = Lsn{resume_tail->next_lsn.v - 1};
     } else {
       const Lsn first_lsn{1};
       const uint32_t ep = epoch_source_.next();
@@ -91,7 +104,7 @@ class WalT {
       return st_f;
     }
 
-    Status st_g = group_.init(backend_, block, opts.window_ns);
+    Status st_g = group_.init(backend_, block, opts.window_ns, last_lsn_);
     if (!st_g.is_ok()) {
       segment_.close();
       return st_g;
@@ -123,7 +136,11 @@ class WalT {
     if (r.status().code() == Err::WalFull) {
       // Tenta submeter o grupo cheio para abrir espaço
       auto sub = group_.maybe_submit(backend_, ts_ns, seg_offset_, 0, true);
-      if (sub.is_ok() && *sub > 0) {
+      if (!sub.is_ok()) {
+        halted_ = sub.status().code() != Err::WalFull;
+        return sub.status();
+      }
+      if (*sub > 0) {
         seg_offset_ += *sub;
         auto retry = group_.append(tmpl, payload, ts_ns, segment_.epoch(), next);
         if (retry.is_ok()) {
@@ -142,7 +159,7 @@ class WalT {
 
     auto sub = group_.maybe_submit(backend_, now_ns, seg_offset_, 0, false);
     if (!sub.is_ok()) {
-      halted_ = true;
+      halted_ = sub.status().code() != Err::WalFull;
       return sub.status();
     }
     if (*sub > 0) {
@@ -173,7 +190,7 @@ class WalT {
 
     auto sub = group_.maybe_submit(backend_, now_ns, seg_offset_, 0, true);
     if (!sub.is_ok()) {
-      halted_ = true;
+      halted_ = sub.status().code() != Err::WalFull;
       return sub.status();
     }
     if (*sub > 0) {
@@ -189,11 +206,10 @@ class WalT {
       Status st = reap();
       if (!st.is_ok()) return st;
       if (durable_lsn().v >= target.v) break;
-      // Checa prazo limite
       if (deadline_ns != 0) {
-        // Se ultrapassar o deadline sem atingir o LSN alvo, é fail-stop
-        // Em testes simples sem relógio estrito, reap drena sem bloquear
-        break;
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        if (static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count())
+            >= deadline_ns) break;
       }
     }
     if (durable_lsn().v < target.v) {

@@ -45,6 +45,7 @@ class BenchJournal {
 
   [[nodiscard]] Status maybe_submit(uint64_t) noexcept { return kOk; }
 
+  [[nodiscard]] Status force_commit(uint64_t) noexcept { return reap(); }
   [[nodiscard]] Status reap() noexcept {
     durable_ = (last_.v > atraso_) ? Lsn{last_.v - atraso_} : Lsn{};
     return kOk;

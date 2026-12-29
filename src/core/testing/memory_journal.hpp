@@ -43,6 +43,7 @@ class MemoryJournal {
   }
 
   [[nodiscard]] Status maybe_submit(uint64_t) noexcept { return kOk; }
+  [[nodiscard]] Status force_commit(uint64_t) noexcept { return reap(); }
   [[nodiscard]] Status reap() noexcept {
     if (auto_duravel_) durable_ = last_;
     return kOk;

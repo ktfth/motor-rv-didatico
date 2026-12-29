@@ -123,6 +123,21 @@ TEST(SegmentReaderTest, TravessiaDePaddingEntreGrupos) {
   EXPECT_EQ(reader.stop_reason(), ReplayStopReason::Clean);
 }
 
+TEST(SegmentReaderTest, BuracoAntesDeGrupoPosteriorImpedeRetomadaLimpa) {
+  alignas(4096) std::byte mem[4 * 4096]{};
+  grava_cabecalho_segmento(mem, 0x9999, Lsn{1}, 4096);
+  const std::byte payload[16]{};
+  (void)codifica_registro(mem + 4096, 1, 10, 0x9999, 1000, payload, 16);
+  (void)codifica_registro(mem + 12288, 3, 10, 0x9999, 3000, payload, 16);
+  SegmentReader reader;
+  ASSERT_TRUE(reader.open(mem, Lsn{1}).is_ok());
+  core::EventView ev{};
+  ASSERT_TRUE(*reader.next(ev));
+  EXPECT_FALSE(*reader.next(ev));
+  EXPECT_EQ(reader.last_valid_lsn().v, 1u);
+  EXPECT_EQ(reader.stop_reason(), ReplayStopReason::LsnGap);
+}
+
 TEST(SegmentReaderTest, DetectaCrcCorrompido) {
   constexpr size_t kSz = 64u * 1024u;
   alignas(4096) std::byte mem[kSz]{};

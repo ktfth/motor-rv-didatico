@@ -1,12 +1,8 @@
 // Os backends de I/O do WAL contra o dispositivo de verdade.
 //
-// ---------------------------------------------------------------------------------------------
-// O QUE ESTAS SÉRIES SÃO — E O QUE ELAS NÃO SÃO
-//
-// Elas NÃO são `wal.append_para_duravel_us`. Essa métrica mede do `append` de um evento até o
-// grupo que o contém ficar durável, e para existir precisa do escritor do WAL (`segment.cpp`,
-// `group_commit.cpp`, `wal.cpp`), que ainda não foi escrito. Publicar o número daqui com aquele
-// nome seria a pior espécie de mentira de baseline: um número certo com o rótulo errado.
+// As séries de backend isolam o custo da escrita. As séries de append e recuperação usam
+// o escritor real com PwriteBackend. A primeira força lotes de 16 e a segunda exige
+// cobertura integral e os mesmos saldos da aplicação em memória.
 //
 // O que elas são: o PISO FÍSICO. Uma escrita alinhada de N bytes, submetida e colhida, com
 // `O_DIRECT | O_DSYNC` quando o filesystem aceita. Nenhum group commit pode ficar abaixo disso,
@@ -311,10 +307,11 @@ void registra_wal(Runner& r, const Carga& carga, const std::string& dir) {
         const auto& ev = carga.eventos[idx];
         t_evs[i] = agora_ns();
         auto app = wal.append(ev.tmpl, ByteSpan{ev.bytes, ev.len}, t_evs[i]);
-        if (!app.is_ok()) break;
+        if (!app.is_ok()) return Amostra{0, 0};
         ++n_eventos;
       }
-      if (wal.force_commit(agora_ns()).is_error()) break;
+      if (wal.force_commit(agora_ns()).is_error() || wal.durable_lsn().v != n_eventos)
+        return Amostra{0, 0};
       const uint64_t t_duravel = agora_ns();
       for (uint32_t i = 0; i < kLoteRajada; ++i) {
         h.record(t_duravel - t_evs[i]);
@@ -347,11 +344,17 @@ void registra_wal(Runner& r, const Carga& carga, const std::string& dir) {
       const size_t limite = carga.eventos.size();
       for (size_t i = 0; i < limite; ++i) {
         const auto& ev = carga.eventos[i];
-        (void)wal.append(ev.tmpl, ByteSpan{ev.bytes, ev.len}, agora_ns());
+        const auto ts = agora_ns();
+        auto append = wal.append(ev.tmpl, ByteSpan{ev.bytes, ev.len}, ts);
+        // Pwrite é síncrono. Uma coleta libera os buffers de todas as escritas concluídas.
+        if (!append && append.status().code() == Err::WalFull && wal.reap().is_ok()) {
+          append = wal.append(ev.tmpl, ByteSpan{ev.bytes, ev.len}, ts);
+        }
+        if (!append || append->lsn.v != i + 1) break;
       }
-      (void)wal.force_commit(agora_ns());
+      log_preparado = wal.last_lsn().v == limite && wal.force_commit(agora_ns()).is_ok() &&
+                      wal.durable_lsn().v == limite;
       wal.close();
-      log_preparado = true;
     }
   }
 
@@ -362,6 +365,28 @@ void registra_wal(Runner& r, const Carga& carga, const std::string& dir) {
     auto mem_rec = std::make_shared<std::vector<std::byte>>(kArenaDeMedicao);
     const core::PartitionCapacity cap = capacidade_de_medicao();
 
+    // Referência fora do cronômetro, reutilizando a arena entre a execução direta e o replay.
+    Arena arena_ref{mem_rec->data(), mem_rec->size()};
+    core::PartitionState ref{};
+    if (!ref.init(arena_ref, PartitionId{0}, cap)) {
+      (void)r.pula("wal", kSerieWalRecuperacao, Forma::DuracaoS, "arena insuficiente");
+      std::filesystem::remove_all(dir_rec, ec);
+      return;
+    }
+    Metrics referencia{};
+    core::ApplyContext ctx{nullptr, &referencia};
+    for (const auto& event : carga.eventos) {
+      alignas(8) std::byte payload[core::kMaxIngressPayload];
+      std::memcpy(payload, event.bytes, event.len);
+      const core::EventView view{ref.applied_lsn.next(), 0, payload, event.tmpl, event.len, 0};
+      if (core::classify(core::apply(ref, view, ctx)) == core::ApplyClass::Fatal) {
+        (void)r.pula("wal", kSerieWalRecuperacao, Forma::DuracaoS, "falha fatal na referência");
+        std::filesystem::remove_all(dir_rec, ec);
+        return;
+      }
+    }
+    const auto custodia = ref.custody_checksum();
+    const auto financeiro = ref.cash_checksum();
     (void)r.medir("wal", kSerieWalRecuperacao, Forma::DuracaoS, [&] {
       Arena arena{mem_rec->data(), mem_rec->size()};
       core::PartitionState state{};
@@ -372,7 +397,14 @@ void registra_wal(Runner& r, const Carga& carga, const std::string& dir) {
       const uint64_t t0 = agora_ns();
       auto res = wal::recover(state, arena, m, dir_rec.c_str(), PartitionId{0}, tail);
       const uint64_t dt = agora_ns() - t0;
-      return (res.is_ok() && res->records_applied > 0) ? Amostra{1, dt} : Amostra{0, dt};
+      const auto n = carga.eventos.size();
+      const bool completo = res && res->stop_reason == wal::ReplayStopReason::Clean &&
+                            res->fatal_err == Err::Ok && res->last_valid_lsn.v == n &&
+                            res->records_applied + res->records_rejected == n &&
+                            state.applied_lsn.v == n && tail.next_lsn.v == n + 1 &&
+                            res->records_rejected == referencia.apply_rejected &&
+                            state.custody_checksum() == custodia && state.cash_checksum() == financeiro;
+      return Amostra{completo ? 1u : 0u, dt};
     });
     r.anota("tempo para recover reler log e reproduzir o estado da partição");
   }

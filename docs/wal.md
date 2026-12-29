@@ -90,6 +90,47 @@ experimento.
 
 `epoch` + continuidade de LSN permitem reciclar segmentos sem que lixo antigo passe por válido.
 
+## Retomada do executável
+
+O servidor usa um único segmento por partição e mantém uma trava exclusiva sobre o diretório.
+Uma sessão nova exige um diretório sem segmentos WAL. A criação usa `O_EXCL` e sincroniza o
+diretório. Tanto a criação quanto a reabertura solicitam `O_DSYNC`, inclusive sem `O_DIRECT`.
+Para persistência após desligamento, use um volume persistente com garantias de sincronização.
+O diretório padrão em `/tmp` pode ser volátil.
+
+Na raiz do projeto, com os binários no diretório de build indicado, execute em Linux com io_uring.
+
+```sh
+build=build/debug
+dir=$(mktemp -d)
+"$build/src/app/motor-rv" --particoes 1 --dir-wal "$dir" --metrics-port 0
+"$build/src/app/motor-rv" --particoes 1 --dir-wal "$dir" --metrics-port 0 --retomar
+python3 scripts/validar-retomada.py "$build"
+```
+
+`--retomar` valida a sequência e reconstrói o estado sem gerar outro pregão. Para continuar
+recebendo eventos, acrescente `--servir --ingress-port 9200`. Use a mesma quantidade de partições.
+Se a criação foi interrompida antes de criar todos os arquivos, preserve esse diretório para
+inspeção. Só comece uma sessão em outro diretório se puder descartar a sessão incompleta.
+O servidor recusa preencher lacunas com partições vazias.
+
+### Cauda danificada
+
+Com o escritor parado, inspecione o arquivo. Se houver corrupção, a recuperação automática
+recusa a escrita. Para examinar o prefixo válido em separado, use um diretório vazio.
+
+```sh
+destino=$(mktemp -d)
+"$build/src/app/motor-rv-wal-inspect" "$dir/p0_0000000000000001.wal" --exportar-prefixo "$destino"
+"$build/src/app/motor-rv-wal-inspect" "$destino/p0_0000000000000001.wal"
+```
+
+O código de saída do inspetor continua indicando a anomalia do original mesmo com exportação
+bem-sucedida. Uma falha de exportação retorna 5. A operação exige um cabeçalho válido e recusa
+sobrescrever arquivos. A cópia contém apenas o prefixo contíguo com CRC, epoch e LSN válidos.
+Verifique a fronteira de recuperação, os saldos e a coerência entre todas as partições antes
+de usar a cópia. Registros posteriores à primeira falha ficam de fora. Preserve o original.
+
 ## Snapshot EOD
 
 Sequência (tudo como evento):

@@ -1,5 +1,6 @@
 // Medição do pipeline de ingress (decodificação de streaming SBE e roteamento de partições).
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -73,8 +74,8 @@ void registra_ingress(Runner& r) {
     }
   }
 
-  // 1. Taxa de eventos por segundo (throughput de decode + routing)
-  r.medir("ingress", "ingress.sbe_stream.eventos_por_s", Forma::Taxa, [&wire]() -> Amostra {
+  // 1. Um mesmo percurso mede eventos e bytes efetivamente processados.
+  auto executar = [&wire](bool bytes) -> Amostra {
     constexpr size_t kNumParticoes = 4;
     std::vector<std::unique_ptr<core::Inbox>> inboxes;
     std::vector<core::Inbox*> ptrs;
@@ -88,49 +89,33 @@ void registra_ingress(Runner& r) {
     ingress::IngressPipeline pipeline(ptrs);
     constexpr uint32_t kIteracoes = 2000;
 
+    uint64_t entregues = 0;
     const uint64_t t0 = agora_ns();
     for (uint32_t iter = 0; iter < kIteracoes; ++iter) {
-      (void)pipeline.feed(ByteSpan{wire.data(), wire.size()}, 1000);
+      constexpr size_t kBlocoTcp = 16 * 1024;
+      for (size_t off = 0; off < wire.size(); off += kBlocoTcp) {
+        const ByteSpan bloco{wire.data() + off, std::min(kBlocoTcp, wire.size() - off)};
+        if (pipeline.feed(bloco, 1000).is_error()) return Amostra{0, 0};
+      }
 
       // Drena os inboxes para simular o motor consumindo
       for (size_t i = 0; i < kNumParticoes; ++i) {
         while (inboxes[i]->peek() != nullptr) {
           inboxes[i]->pop();
+          ++entregues;
         }
       }
     }
     const uint64_t t1 = agora_ns();
-    return Amostra{.operacoes = kMsgPorLote * kIteracoes, .ns = t1 - t0};
-  });
-
-  // 2. Vazão de rede em MiB/s
-  r.medir("ingress", "ingress.sbe_stream.vazao_mib_s", Forma::Vazao, [&wire]() -> Amostra {
-    constexpr size_t kNumParticoes = 4;
-    std::vector<std::unique_ptr<core::Inbox>> inboxes;
-    std::vector<core::Inbox*> ptrs;
-    inboxes.reserve(kNumParticoes);
-    ptrs.reserve(kNumParticoes);
-    for (size_t i = 0; i < kNumParticoes; ++i) {
-      inboxes.push_back(std::make_unique<core::Inbox>());
-      ptrs.push_back(inboxes[i].get());
-    }
-
-    ingress::IngressPipeline pipeline(ptrs);
-    constexpr uint32_t kIteracoes = 2000;
-
-    const uint64_t t0 = agora_ns();
-    for (uint32_t iter = 0; iter < kIteracoes; ++iter) {
-      (void)pipeline.feed(ByteSpan{wire.data(), wire.size()}, 1000);
-
-      for (size_t i = 0; i < kNumParticoes; ++i) {
-        while (inboxes[i]->peek() != nullptr) {
-          inboxes[i]->pop();
-        }
-      }
-    }
-    const uint64_t t1 = agora_ns();
-    return Amostra{.operacoes = wire.size() * kIteracoes, .ns = t1 - t0};
-  });
+    const auto& stats = pipeline.stats();
+    if (entregues != kMsgPorLote * kIteracoes || stats.events_routed != entregues ||
+        stats.parse_errors != 0 || pipeline.pending_bytes() != 0) return Amostra{0, 0};
+    return Amostra{bytes ? stats.bytes_received : entregues, t1 - t0};
+  };
+  r.medir("ingress", "ingress.sbe_stream.eventos_por_s", Forma::Taxa,
+          [&] { return executar(false); });
+  r.medir("ingress", "ingress.sbe_stream.vazao_mib_s", Forma::Vazao,
+          [&] { return executar(true); });
 }
 
 }  // namespace rv::bench

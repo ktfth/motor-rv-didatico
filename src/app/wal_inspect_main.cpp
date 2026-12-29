@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string_view>
 
 #include <fcntl.h>
@@ -25,7 +26,7 @@
 namespace {
 
 void print_usage(const char* prog) {
-  std::printf("Uso: %s <arquivo_segmento.wal> [--verbose]\n", prog);
+  std::printf("Uso: %s <arquivo_segmento.wal> [--verbose] [--exportar-prefixo DIRETORIO]\n", prog);
   std::printf("Exemplo: %s data/wal/segment_0000000000000001.wal --verbose\n", prog);
 }
 
@@ -34,17 +35,17 @@ const char* template_name(uint16_t tmpl) noexcept {
     case 1:
       return "DayOpened";
     case 2:
-      return "InstrumentDefined";
-    case 3:
-      return "DepositCash";
-    case 4:
-      return "WithdrawCash";
-    case 5:
-      return "DepositCustody";
-    case 6:
-      return "WithdrawCustody";
-    case 7:
       return "TradeExecuted";
+    case 3:
+      return "TradeAllocated";
+    case 4:
+      return "BatchNetted";
+    case 5:
+      return "TradeSettled";
+    case 6:
+      return "CorporateActionApplied";
+    case 7:
+      return "DividendPaid";
     case 8:
       return "ClosingPriceSet";
     case 9:
@@ -66,9 +67,15 @@ int main(int argc, char** argv) {
 
   const char* file_path = argv[1];
   bool verbose = false;
+  const char* destino = nullptr;
   for (int i = 2; i < argc; ++i) {
     if (std::string_view(argv[i]) == "--verbose" || std::string_view(argv[i]) == "-v") {
       verbose = true;
+    } else if (std::string_view(argv[i]) == "--exportar-prefixo" && i + 1 < argc) {
+      destino = argv[++i];
+    } else {
+      print_usage(argv[0]);
+      return 1;
     }
   }
 
@@ -152,6 +159,7 @@ int main(int argc, char** argv) {
 
   std::printf("[Varredura de Registros]\n");
   uint64_t record_count = 0;
+  size_t prefixo = rv::wal::kSegmentHdrBytes;
   rv::core::EventView ev{};
 
   while (true) {
@@ -160,6 +168,8 @@ int main(int argc, char** argv) {
       break;
     }
     record_count++;
+    prefixo = static_cast<size_t>(ev.payload - bytes) + rv::wal::record_bytes(ev.len)
+              - sizeof(rv::wal::WalHdr);
     if (verbose) {
       std::printf("  #%05lu: LSN=%lu Tipo=%u (%s) Tam=%u ts=%lu\n", record_count, ev.lsn.v, ev.tmpl,
                   template_name(ev.tmpl), ev.len, ev.ts_ns);
@@ -185,6 +195,35 @@ int main(int argc, char** argv) {
   }
   std::printf("==================================================================\n");
 
+  if (destino != nullptr) {
+    // Copia apenas registros validados. O arquivo original nunca é aberto para escrita.
+    const auto nome = std::filesystem::path(file_path).filename();
+    const int dir = ::open(destino, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int out = dir < 0 ? -1 : ::openat(dir, nome.c_str(),
+                                            O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    size_t done = 0;
+    while (out >= 0 && done < prefixo) {
+      const ssize_t n = ::write(out, bytes + done, prefixo - done);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) break;
+      done += static_cast<size_t>(n);
+    }
+    const bool ok = done == prefixo &&
+                    ::ftruncate(out, static_cast<off_t>(reader.resume_offset())) == 0 &&
+                    ::fsync(out) == 0 && ::fsync(dir) == 0;
+    if (out >= 0) {
+      ::close(out);
+      if (!ok) (void)::unlinkat(dir, nome.c_str(), 0);
+    }
+    if (dir >= 0) ::close(dir);
+    if (ok) {
+      std::printf("Prefixo exportado até o LSN %lu. Confira a cópia antes de retomar.\n",
+                  reader.last_valid_lsn().v);
+    } else {
+      std::fprintf(stderr, "Falha ao exportar. Use outro diretório sem arquivo homônimo.\n");
+      exit_code = 5;
+    }
+  }
   ::munmap(addr, file_size);
   return exit_code;
 }

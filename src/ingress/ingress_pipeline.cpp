@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "codec/events_decode.hpp"
 #include "codec/template_ids.hpp"
 
 namespace rv::ingress {
@@ -22,19 +23,23 @@ void IngressPipeline::reset() noexcept {
 Status IngressPipeline::feed(ByteSpan chunk, uint64_t now_ns) noexcept {
   stats_.bytes_received += chunk.size();
 
-  if (buffered_ + chunk.size() > kBufferSize) {
+  if (chunk.size() > kBufferSize - buffered_) {
     stats_.parse_errors++;
     return Status::fail(Err::OutOfRange);
   }
 
-  if (!chunk.empty()) std::memcpy(buffer_ + buffered_, chunk.data(), chunk.size());
-  buffered_ += chunk.size();
+  // O chunk vive até o retorno. Só juntamos bytes se uma chamada anterior deixou cauda.
+  if (buffered_ != 0) {
+    if (!chunk.empty()) std::memcpy(buffer_ + buffered_, chunk.data(), chunk.size());
+    chunk = ByteSpan{buffer_, buffered_ + chunk.size()};
+  }
+  buffered_ = 0;
 
   Status last_status = kOk;
 
-  while (buffered_ >= sizeof(SbeMessageHeader)) {
+  while (chunk.size() >= sizeof(SbeMessageHeader)) {
     SbeMessageHeader hdr{};
-    std::memcpy(&hdr, buffer_, sizeof(SbeMessageHeader));
+    std::memcpy(&hdr, chunk.data(), sizeof(SbeMessageHeader));
 
     // Validação de schema do SBE
     if (hdr.schema_id != codec::kSchemaId || hdr.version != codec::kSchemaVersion) {
@@ -50,28 +55,28 @@ Status IngressPipeline::feed(ByteSpan chunk, uint64_t now_ns) noexcept {
     }
 
     const size_t total_msg_bytes = sizeof(SbeMessageHeader) + hdr.block_length;
-    if (buffered_ < total_msg_bytes) {
+    if (chunk.size() < total_msg_bytes) {
       // Mensagem fragmentada na camada TCP; aguardar mais bytes
       break;
     }
 
-    const std::byte* payload = buffer_ + sizeof(SbeMessageHeader);
+    const std::byte* payload = chunk.data() + sizeof(SbeMessageHeader);
     Status st = route_and_dispatch(hdr, payload, now_ns);
     if (st.code() == Err::WouldBlock) {
       // O frame permanece no buffer. O produtor tenta novamente depois que a partição drenar;
       // consumir aqui transformaria contrapressão em perda silenciosa.
-      return st;
+      last_status = st;
+      break;
     }
     if (st.is_error()) last_status = st;
 
     stats_.events_received++;
 
-    // Desliza os bytes consumidos
-    const size_t rem = buffered_ - total_msg_bytes;
-    if (rem > 0) {
-      std::memmove(buffer_, buffer_ + total_msg_bytes, rem);
-    }
-    buffered_ = rem;
+    chunk = chunk.subspan(total_msg_bytes);
+  }
+  buffered_ = chunk.size();
+  if (buffered_ != 0 && chunk.data() != buffer_) {
+    std::memmove(buffer_, chunk.data(), buffered_);
   }
 
   return last_status;
@@ -92,6 +97,11 @@ Status IngressPipeline::route_and_dispatch(const SbeMessageHeader& hdr, const st
     return Status::fail(Err::UnknownTemplate, hdr.template_id);
   }
 
+  // Os offsets de roteamento só são válidos dentro do bloco fixo do template.
+  if (hdr.block_length < codec::block_length_of(hdr.template_id)) {
+    ++stats_.parse_errors;
+    return Status::fail(Err::ShortPayload, hdr.block_length);
+  }
   const auto tmpl = static_cast<codec::Tmpl>(hdr.template_id);
 
   // 1. Mensagens de Broadcast (enviadas para todas as partições)

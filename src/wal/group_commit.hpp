@@ -29,7 +29,7 @@ class GroupCommit {
   GroupCommit(GroupCommit&&) = delete;
   GroupCommit& operator=(GroupCommit&&) = delete;
 
-  [[nodiscard]] Status init(IoBackend& be, uint32_t block_size, uint64_t window_ns) noexcept;
+  [[nodiscard]] Status init(IoBackend& be, uint32_t block_size, uint64_t window_ns, Lsn recovered = {}) noexcept;
   void shutdown() noexcept;
 
   [[nodiscard]] Result<core::Appended> append(uint16_t tmpl, ByteSpan payload, uint64_t ts_ns,

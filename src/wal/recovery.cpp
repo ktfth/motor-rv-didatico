@@ -115,19 +115,24 @@ Result<RecoveryReport> recover(core::PartitionState& state, Arena& arena, Metric
 
   for (const auto& seg : segs) {
     int fd = ::open(seg.path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) continue;
+    if (fd < 0) return Status::fail(Err::IoError);
 
     struct stat st{};
     if (::fstat(fd, &st) != 0 || st.st_size < static_cast<off_t>(kSegmentHdrBytes)) {
       ::close(fd);
-      continue;
+      return Status::fail(Err::IoError);
     }
 
     const auto sz = static_cast<size_t>(st.st_size);
     void* map = ::mmap(nullptr, sz, PROT_READ, MAP_PRIVATE, fd, 0);
     ::close(fd);
-    if (map == MAP_FAILED) continue;
+    if (map == MAP_FAILED) return Status::fail(Err::IoError);
 
+    const auto* header = static_cast<const SegmentHdr*>(map);
+    if (header->partition != part.v || header->first_lsn != seg.lsn) {
+      ::munmap(map, sz);
+      return Status::fail(Err::InvalidArgument);
+    }
     SegmentReader reader;
     const Status st_open =
         reader.open(ByteSpan{static_cast<const std::byte*>(map), sz}, expected_lsn);
@@ -173,7 +178,9 @@ Result<RecoveryReport> recover(core::PartitionState& state, Arena& arena, Metric
     tail_out.segment_first_lsn = reader.first_lsn().v;
     tail_out.resume_offset = reader.resume_offset();
     tail_out.epoch = reader.epoch();
-    tail_out.next_lsn = max_valid_lsn.next();
+    tail_out.next_lsn = reader.last_valid_lsn().next();
+    tail_out.clean = !parar && reader.stop_reason() == ReplayStopReason::Clean &&
+                     reader.last_valid_lsn().v >= report.image_lsn.v;
 
     ::munmap(map, sz);
 
