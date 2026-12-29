@@ -184,8 +184,18 @@ jobs:
           test $? -eq 3 || { echo "::error::o 5 (carga não conferida) mascarou o 3 (regressão)"; exit 1; }
 
           # Métrica contratual sem número no baseline: 6, não 0. "Nada a comparar" não é aprovação.
-          ./build/release/bench/motor-rv-bench $comum --comparar bench/baseline.json
-          test $? -eq 6 || { echo "::error::métrica contratual sem baseline não produziu código 6"; exit 1; }
+          # Use a mesma carga e uma métrica da suíte nucleo: o baseline de referência tem outra
+          # carga (código 4) e pode ter números nulos em suítes que esta execução não roda.
+          cat > "$RUNNER_TEMP/sem-baseline.json" <<FIM
+          { "schema": 2, "limiar_regressao_pct": 5, $carga
+            "metricas": { "nucleo.eventos_por_s_por_core": null } }
+          FIM
+          ./build/release/bench/motor-rv-bench $comum --comparar "$RUNNER_TEMP/sem-baseline.json" \
+            > "$RUNNER_TEMP/sem-baseline.log"
+          test $? -eq 6 || { cat "$RUNNER_TEMP/sem-baseline.log"; echo "::error::métrica contratual sem baseline não produziu código 6"; exit 1; }
+          cat "$RUNNER_TEMP/sem-baseline.log"
+          grep -Eq 'metricas[.]nucleo[.]eventos_por_s_por_core[[:space:]]+SEM BASELINE' "$RUNNER_TEMP/sem-baseline.log" \
+            || { echo "::error::código 6 não identificou a métrica sem baseline"; exit 1; }
           set -e
           echo "o comparador reprova regressão (3), recusa carga diferente (4), não deixa o 5"\
                " mascarar o 3, e sai 6 quando a métrica contratual não tem número no baseline"
