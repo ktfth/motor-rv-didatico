@@ -1,0 +1,54 @@
+{
+  "schema": 3,
+  "status": "medição do harness (ADR-0021)",
+  "limiar_regressao_pct": 5,
+  "ambiente": {
+    "commit": "desconhecido",
+    "maquina": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz (8 cpus)",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "flags": "GNU 13.3.0 Release -march=x86-64-v2 asserts=off",
+    "dispositivo_wal": "/tmp -> /dev/sdd (ext4 em /), bloco=4096 (fallback 4096 (fs não informou))",
+    "valido_para_baseline": true
+  },
+  "harness": {
+    "aquecimento": 2,
+    "repeticoes": 7,
+    "limiar_cv_pct": 5.00,
+    "tentativas": 3
+  },
+  "carga": { "dias": 1, "negocios_por_dia": 20000, "investidores": 2000, "particoes": 1, "semente": 20260902, "eventos": 42015 },
+  "contrato": {
+    "metricas": [
+      { "chave": "nucleo.eventos_por_s_por_core", "serie": "nucleo.loop.eventos_por_s_por_core", "rotulo": "Eventos de um pregão processados por segundo, por core" },
+      { "chave": "wal.append_para_duravel_us", "serie": "wal.append_para_duravel_us", "rotulo": "Tempo entre gravar um evento e ele estar seguro no disco" },
+      { "chave": "wal.recuperacao_s", "serie": "wal.recuperacao.duracao_s", "rotulo": "Tempo para o motor voltar ao ar relendo o log depois de uma queda" },
+      { "chave": "snapshot.duracao_ms", "serie": "snapshot.salva.duracao_ms", "rotulo": "Tempo para gravar a imagem de recuperação (o motor fica parado nele)" }
+    ],
+    "bloqueantes": [
+      { "serie": "nucleo.loop.eventos_por_s_por_core", "rotulo": "Eventos de um pregão processados por segundo, por core" }
+    ],
+    "campos_carga": ["dias", "negocios_por_dia", "investidores", "particoes", "semente"]
+  },
+  "metricas": {
+    "nucleo.eventos_por_s_por_core": null,
+    "wal.append_para_duravel_us": { "p50": null, "p99": null, "p999": null },
+    "wal.tamanho_grupo_bytes": { "p50": null, "p99": null },
+    "wal.grupos_em_voo": { "p50": null, "max": null },
+    "wal.recuperacao_s": null,
+    "snapshot.duracao_ms": null,
+    "rs.latencia_por_endpoint_ms": {}
+  },
+  "metricas_ausentes": {
+    "wal.tamanho_grupo_bytes": "aguarda amostragem de distribuição de tamanho de grupo na fase 3",
+    "wal.grupos_em_voo": "aguarda amostragem de grupos em voo na fase 3",
+    "rs.latencia_por_endpoint_ms": "src/edge/ não existe (fase 4)"
+  },
+  "series": [
+    { "nome": "nucleo.loop.eventos_por_s_por_core", "grupo": "nucleo", "unidade": "ops/s", "direcao": "maior_melhor", "medida": true, "estavel": false, "mediana": 3338027.4137, "media": 3321123.6152, "minimo": 2889213.0682, "maximo": 3561307.5945, "cv_pct": 7.0723, "series_descartadas": 3, "operacoes_por_repeticao": 42015, "amostras": [2889213.0682, 3338027.4137, 3561307.5945, 3541234.3724, 3306844.7318, 3168954.7277, 3442283.3985], "nota": "série instável: o CV ficou acima do limiar em todas as tentativas; a métrica NÃO vira baseline" },
+    { "nome": "nucleo.apply.eventos_por_s", "grupo": "nucleo", "unidade": "ops/s", "direcao": "maior_melhor", "medida": true, "estavel": false, "mediana": 3949580.7325, "media": 3790143.6400, "minimo": 3152951.8203, "maximo": 4002116.9355, "cv_pct": 8.0464, "series_descartadas": 3, "operacoes_por_repeticao": 42015, "amostras": [3949580.7325, 3693631.8938, 3978931.3148, 3980978.0974, 3772814.6859, 4002116.9355, 3152951.8203], "nota": "série instável: o CV ficou acima do limiar em todas as tentativas; a métrica NÃO vira baseline" },
+    { "nome": "nucleo.apply.latencia_ns", "grupo": "nucleo", "unidade": "ns", "direcao": "menor_melhor", "medida": true, "estavel": false, "mediana": 399.5057, "media": 401.3688, "minimo": 323.0237, "maximo": 478.5506, "cv_pct": 11.8027, "series_descartadas": 3, "operacoes_por_repeticao": 42015, "quantis_ns": { "p50": 260, "p99": 1248, "p999": 4544, "max": 972104 }, "amostras": [428.0622, 390.9524, 399.5057, 379.6169, 323.0237, 409.8701, 478.5506], "nota": "série instável: o CV ficou acima do limiar em todas as tentativas; a métrica NÃO vira baseline" },
+    { "nome": "nucleo.outbox.ciclos_por_s", "grupo": "nucleo", "unidade": "ops/s", "direcao": "maior_melhor", "medida": true, "estavel": true, "mediana": 81403719.2220, "media": 81854532.5818, "minimo": 77072413.6174, "maximo": 86002514.5415, "cv_pct": 4.3101, "series_descartadas": 1, "operacoes_por_repeticao": 1000000, "amostras": [81403719.2220, 78970745.8400, 77072413.6174, 84190916.0359, 86002514.5415, 79564552.7505, 85776866.0650] },
+    { "nome": "ingress.sbe_stream.eventos_por_s", "grupo": "ingress", "unidade": "ops/s", "direcao": "maior_melhor", "medida": true, "estavel": true, "mediana": 28920898.3785, "media": 28611366.7434, "minimo": 27038528.2669, "maximo": 29839850.7148, "cv_pct": 3.3647, "series_descartadas": 0, "operacoes_por_repeticao": 2000000, "amostras": [27851766.7699, 29839850.7148, 28200647.6645, 28920898.3785, 29143696.2731, 29284179.1358, 27038528.2669] },
+    { "nome": "ingress.sbe_stream.vazao_mib_s", "grupo": "ingress", "unidade": "MiB/s", "direcao": "maior_melhor", "medida": true, "estavel": false, "mediana": 1612.2617, "media": 1645.3451, "minimo": 1409.7299, "maximo": 1891.5904, "cv_pct": 11.5904, "series_descartadas": 3, "operacoes_por_repeticao": 138720000, "amostras": [1612.2617, 1600.7756, 1413.3519, 1409.7299, 1809.7567, 1779.9499, 1891.5904], "nota": "série instável: o CV ficou acima do limiar em todas as tentativas; a métrica NÃO vira baseline" }
+  ]
+}

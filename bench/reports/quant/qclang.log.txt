@@ -1,0 +1,16 @@
+[0/2] Re-checking globbed directories...
+[1/2] Building CXX object tests/quant/CMakeFiles/test_quant.dir/test_quant.cpp.o
+[2/2] Linking CXX executable tests/quant/test_quant
+Internal ctest changing into directory: qclang
+Test project qclang
+    Start 19: test_quant
+1/2 Test #19: test_quant .......................   Passed    0.66 sec
+    Start 20: test_quant_cli
+2/2 Test #20: test_quant_cli ...................   Passed    6.30 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Label Time Summary:
+quant    =   6.97 sec*proc (2 tests)
+
+Total Test time (real) =   6.97 sec

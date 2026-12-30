@@ -3,6 +3,10 @@
 Diagramas: `docs/diagrams/arquitetura.{svg,png}` (planos) e `docs/diagrams/maquina-estados.{svg,png}`
 (negócio → liquidação). Versão Mermaid abaixo para leitura por agentes.
 
+## Pesquisa local
+
+A biblioteca `rv_quant` usa a aritmética de `rv::base` e o leitor de calendário de `rv::ingress`. A CLI `motor-rv-quant` grava artefatos próprios em disco. A simulação não envia eventos ao núcleo, ao WAL nem ao Open Finance. Consulte [fluxo, decisões e limites](quant.md).
+
 ## Enquadramento regulatório (fronteiras)
 
 - BCB/CMN: Open Finance (Res. Conjunta 1/2020, Res. BCB 32/2020) — origem do perfil FAPI; SPB

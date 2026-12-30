@@ -1,0 +1,88 @@
+Internal ctest changing into directory: build
+Test project build
+      Start  1: test_sbe_schema
+ 1/18 Test  #1: test_sbe_schema ..................   Passed    0.16 sec
+      Start  2: test_infra
+ 2/18 Test  #2: test_infra .......................   Passed    0.01 sec
+      Start  3: test_rounding_golden
+ 3/18 Test  #3: test_rounding_golden .............   Passed    0.00 sec
+      Start  4: test_apply_golden
+ 4/18 Test  #4: test_apply_golden ................   Passed    0.88 sec
+      Start  5: test_i2_cash_by_date
+ 5/18 Test  #5: test_i2_cash_by_date .............   Passed    0.39 sec
+      Start  6: test_allocation
+ 6/18 Test  #6: test_allocation ..................   Passed    0.63 sec
+      Start  7: test_trade_state_machine
+ 7/18 Test  #7: test_trade_state_machine .........   Passed    0.40 sec
+      Start  8: test_replay_equivalence
+ 8/18 Test  #8: test_replay_equivalence ..........   Passed    0.02 sec
+      Start  9: test_outbox_gate
+ 9/18 Test  #9: test_outbox_gate .................   Passed    0.03 sec
+      Start 10: test_lsn
+10/18 Test #10: test_lsn .........................   Passed    0.10 sec
+      Start 11: test_format
+11/18 Test #11: test_format ......................   Passed    0.03 sec
+      Start 12: test_group_commit
+12/18 Test #12: test_group_commit ................   Passed    0.01 sec
+      Start 13: test_segment_reader
+13/18 Test #13: test_segment_reader ..............   Passed    0.01 sec
+      Start 14: test_recovery_chaos
+14/18 Test #14: test_recovery_chaos ..............   Passed    0.12 sec
+      Start 15: test_ingress_pipeline
+15/18 Test #15: test_ingress_pipeline ............   Passed    0.07 sec
+      Start 16: test_r17_latency_slo
+16/18 Test #16: test_r17_latency_slo .............   Passed    0.01 sec
+      Start 17: test_r18_availability_classes
+17/18 Test #17: test_r18_availability_classes ....   Passed    0.01 sec
+      Start 18: test_observability
+18/18 Test #18: test_observability ...............   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 18
+
+Label Time Summary:
+I1                    =   0.88 sec*proc (1 test)
+I10                   =   0.26 sec*proc (3 tests)
+I11                   =   0.14 sec*proc (2 tests)
+I12                   =   0.14 sec*proc (2 tests)
+I13                   =   0.88 sec*proc (1 test)
+I2                    =   1.02 sec*proc (2 tests)
+I3                    =   1.50 sec*proc (2 tests)
+I4                    =   0.88 sec*proc (2 tests)
+I5                    =   2.30 sec*proc (4 tests)
+I6                    =   0.88 sec*proc (1 test)
+I7                    =   0.00 sec*proc (1 test)
+I8                    =   0.23 sec*proc (2 tests)
+I9                    =   0.23 sec*proc (3 tests)
+alocacao              =   0.63 sec*proc (1 test)
+availability          =   0.01 sec*proc (1 test)
+base                  =   0.01 sec*proc (1 test)
+chaos                 =   0.12 sec*proc (1 test)
+concorrencia          =   0.01 sec*proc (1 test)
+dominio               =   2.30 sec*proc (5 tests)
+edge                  =   0.02 sec*proc (3 tests)
+formato               =   0.18 sec*proc (2 tests)
+golden                =   0.88 sec*proc (2 tests)
+group_commit          =   0.01 sec*proc (1 test)
+http                  =   0.01 sec*proc (1 test)
+ingress               =   0.07 sec*proc (1 test)
+latency               =   0.01 sec*proc (1 test)
+lsn                   =   0.10 sec*proc (1 test)
+maquina-de-estados    =   0.40 sec*proc (1 test)
+nucleo                =   0.15 sec*proc (3 tests)
+observability         =   0.01 sec*proc (1 test)
+outbox                =   0.03 sec*proc (1 test)
+padding               =   0.01 sec*proc (1 test)
+prometheus            =   0.01 sec*proc (1 test)
+r17                   =   0.01 sec*proc (1 test)
+r18                   =   0.01 sec*proc (1 test)
+recovery              =   0.12 sec*proc (1 test)
+rede                  =   0.07 sec*proc (1 test)
+replay                =   0.02 sec*proc (1 test)
+sbe                   =   0.23 sec*proc (2 tests)
+schema                =   0.16 sec*proc (1 test)
+segment_reader        =   0.01 sec*proc (1 test)
+sla                   =   0.01 sec*proc (1 test)
+slo                   =   0.01 sec*proc (1 test)
+wal                   =   0.16 sec*proc (4 tests)
+
+Total Test time (real) =   2.90 sec

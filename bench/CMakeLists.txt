@@ -43,3 +43,5 @@ add_custom_target(quick-bench
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Executando benchmark de sanidade rápida (--rapido)"
 )
+add_executable(motor-rv-quant-bench quant.cpp)
+target_link_libraries(motor-rv-quant-bench PRIVATE rv_quant motor_rv::medicao)

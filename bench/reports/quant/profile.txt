@@ -1,0 +1,16 @@
+Flat profile:
+
+Each sample counts as 0.01 seconds.
+  %   cumulative   self              self     total
+ time   seconds   seconds    calls  ms/call  ms/call  name
+ 36.00      0.36     0.36        1   360.00   420.00  rv::quant::covariance(std::vector<std::vector<double, std::allocator<double> >, std::allocator<std::vector<double, std::allocator<double> > > > const&)
+ 10.00      0.46     0.10        1   100.00   280.00  rv::quant::simulate(std::vector<std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> >, std::allocator<std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> > > > const&, rv::quant::Config const&, std::function<std::vector<double, std::allocator<double> > (unsigned long, std::vector<double, std::allocator<double> > const&)> const&, bool)
+  9.00      0.55     0.09                             _init
+  6.00      0.61     0.06  9229706     0.00     0.00  rv::quant::(anonymous namespace)::value(long, long)
+  6.00      0.67     0.06        5    12.00    12.00  std::_Vector_base<double, std::allocator<double> >::~_Vector_base()
+  6.00      0.73     0.06        2    30.00    30.00  rv::quant::validate(std::vector<std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> >, std::allocator<std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> > > > const&)
+  5.00      0.78     0.05    10258     0.00     0.01  rv::quant::simulate(std::vector<std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> >, std::allocator<std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> > > > const&, rv::quant::Config const&, std::function<std::vector<double, std::allocator<double> > (unsigned long, std::vector<double, std::allocator<double> > const&)> const&, bool)::{lambda()#1}::operator()() const
+  5.00      0.83     0.05        1    50.00    50.00  std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> >* std::__do_uninit_fill_n<std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> >*, unsigned long, std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> > >(std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> >*, unsigned long, std::vector<rv::quant::Bar, std::allocator<rv::quant::Bar> > const&)
+  4.00      0.87     0.04 13303964     0.00     0.00  rv::quant::(anonymous namespace)::checked(__int128)
+  4.00      0.91     0.04        1    40.00    70.00  rv::quant::optimize(std::vector<double, std::allocator<double> > const&, std::vector<double, std::allocator<double> > const&, std::vector<double, std::allocator<double> > const&, rv::quant::Limits const&, rv::quant::Objective const&, std::vector<std::vector<double, std::allocator<double> >, std::allocator<std::vector<double, std::allocator<double> > > > const&)
+  3.00      0.94     0.03      505     0.06     0.06  std::map<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::optional<double>, std::less<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, std::optional<double> > > >::operator[](std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&&)

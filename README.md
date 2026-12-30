@@ -17,6 +17,8 @@ quente em `CODING_RULES.md`, as propriedades que o motor promete em `docs/invari
 números que provam cada uma em `tests/domain/golden/` — todos fechados **à mão**, antes de existir
 implementação.
 
+O [laboratório quantitativo](docs/quant.md) executa pesquisa, backtests e simulação em CPU. Inclui [resultados sintéticos reproduzíveis](bench/reports/quant/resultados.md).
+
 ## Comece por aqui
 
 | Se você quer… | Leia |
