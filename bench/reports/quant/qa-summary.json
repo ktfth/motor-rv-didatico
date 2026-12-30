@@ -1,0 +1,177 @@
+{
+  "before": {
+    "groups": {
+      "ledger": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "risk": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "causal": {
+        "pass": 1000,
+        "processes": 2000
+      },
+      "models": {
+        "pass": 1000,
+        "processes": 2000
+      },
+      "solver": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "paths": {
+        "pass": 1000,
+        "processes": 2000
+      },
+      "cscv": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "invalid_panel": {
+        "pass": 938,
+        "processes": 1000,
+        "fail": 62
+      },
+      "invalid_args": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "benchmark": {
+        "fail": 500,
+        "processes": 1000,
+        "pass": 500
+      },
+      "cgo": {
+        "pass": 400,
+        "processes": 1000,
+        "fail": 600
+      },
+      "factors": {
+        "pass": 500,
+        "processes": 1000,
+        "fail": 500
+      }
+    },
+    "failures": 1662,
+    "count": 12000,
+    "processes": 15000,
+    "seconds": 80.6372773789335,
+    "sha256": "95fc4bb148c128b22ac21c1ca16bbf1da8f2677a1deb94a8838b3cfa8dc0d44b"
+  },
+  "after": {
+    "groups": {
+      "ledger": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "risk": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "causal": {
+        "pass": 1000,
+        "processes": 2000
+      },
+      "models": {
+        "pass": 1000,
+        "processes": 2000
+      },
+      "solver": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "paths": {
+        "pass": 1000,
+        "processes": 2000
+      },
+      "cscv": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "invalid_panel": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "invalid_args": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "benchmark": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "cgo": {
+        "pass": 1000,
+        "processes": 1000
+      },
+      "factors": {
+        "pass": 1000,
+        "processes": 1000
+      }
+    },
+    "failures": 0,
+    "count": 12000,
+    "processes": 15000,
+    "seconds": 90.3039824781008,
+    "sha256": "50cf22d64f15706e3f0f1702f7092a6a39b1fa65cd6f09dc6f651ec438bc3793"
+  },
+  "sanitized": {
+    "groups": {
+      "ledger": {
+        "pass": 100,
+        "processes": 100
+      },
+      "risk": {
+        "pass": 100,
+        "processes": 100
+      },
+      "causal": {
+        "pass": 100,
+        "processes": 200
+      },
+      "models": {
+        "pass": 100,
+        "processes": 200
+      },
+      "solver": {
+        "pass": 100,
+        "processes": 100
+      },
+      "paths": {
+        "pass": 100,
+        "processes": 200
+      },
+      "cscv": {
+        "pass": 100,
+        "processes": 100
+      },
+      "invalid_panel": {
+        "pass": 100,
+        "processes": 100
+      },
+      "invalid_args": {
+        "pass": 100,
+        "processes": 100
+      },
+      "benchmark": {
+        "pass": 100,
+        "processes": 100
+      },
+      "cgo": {
+        "pass": 100,
+        "processes": 100
+      },
+      "factors": {
+        "pass": 100,
+        "processes": 100
+      }
+    },
+    "failures": 0,
+    "count": 1200,
+    "processes": 1500,
+    "seconds": 60.820952157024294,
+    "sha256": "0fcb7af350008687a1da5f98b1b3e0ba2f6c04d292e420d1f039173a4e8fb53c"
+  }
+}

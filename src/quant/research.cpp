@@ -90,7 +90,10 @@ Adjusted adjust(const Vec& p) {
   return out;
 }
 Metrics monte_carlo(const Vec& x, const Scenario& s) {
-  require(s.paths > 0 && s.horizon > 0 && s.block > 0 && s.vol >= 0 && s.crash >= 0 &&
+  require(std::all_of(x.begin(), x.end(), [](double r) { return std::isfinite(r) && r >= -1; }),
+          "histórico de retornos inválido");
+  require(std::isfinite(s.vol) && std::isfinite(s.bear) && std::isfinite(s.extra_cost) &&
+              s.paths > 0 && s.horizon > 0 && s.block > 0 && s.vol >= 0 && s.crash >= 0 &&
               s.crash <= 1 && s.bear >= 0 && s.extra_cost >= 0,
           "cenário inválido");
   require(s.method == "normal" || s.method == "student" || s.method == "bootstrap" ||

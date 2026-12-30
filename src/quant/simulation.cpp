@@ -70,14 +70,18 @@ void validate(const Panel& p) {
     previous = day.front().date;
   }
 }
+bool csv_line(std::istream& input, std::string& line) {
+  if (!std::getline(input, line)) {
+    require(input.eof() && !input.bad(), "erro de leitura CSV");
+    return false;
+  }
+  if (line.ends_with('\r')) line.pop_back();
+  require(line.size() <= 4096 && !line.ends_with(','), "linha CSV longa ou com campo final vazio");
+  return true;
+}
 Panel read_market(std::istream& input, const std::string& calendar) {
   std::string line;
-  auto read = [&]() {
-    if (!std::getline(input, line)) return false;
-    if (line.ends_with('\r')) line.pop_back();
-    require(line.size() <= 4096, "linha longa");
-    return true;
-  };
+  auto read = [&]() { return csv_line(input, line); };
   require(read() && line ==
                         "event_time,available_time,ingestion_time,id,ticker,sector,close_raw,"
                         "volume,lot,income_raw,split,group,state,member",

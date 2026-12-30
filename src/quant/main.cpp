@@ -218,12 +218,12 @@ void analyze(const Args& a, const Panel& p, const Rows& r, const fs::path& dir) 
   if (!a.get("factors").empty()) {
     std::istringstream in(read(a.get("factors")));
     std::string line;
-    require(std::getline(in, line) && line == "date,available,rf,MKT,SMB,HML,RMW,CMA",
+    require(csv_line(in, line) && line == "date,available,rf,MKT,SMB,HML,RMW,CMA",
             "cabeçalho dos fatores");
     Rows x;
     Vec rf;
     for (size_t t = 1; t < p.size(); ++t) {
-      require(bool(std::getline(in, line)), "fatores ausentes");
+      require(csv_line(in, line), "fatores ausentes");
       auto f = split(line);
       require(f.size() == 8 && parse<int>(f[0]) == p[t][0].date &&
                   parse<int>(f[1]) <= p.back()[0].date && parse<int>(f[1]) >= p[t][0].date,
@@ -232,6 +232,7 @@ void analyze(const Args& a, const Panel& p, const Rows& r, const fs::path& dir) 
       x.emplace_back();
       for (size_t j = 3; j < 8; ++j) x.back().push_back(parse<double>(f[j]));
     }
+    require(!csv_line(in, line), "linhas excedentes nos fatores");
     Vec y;
     for (size_t t = 0; t < r.size(); ++t) y.push_back(mean(r[t]) - rf[t]);
     auto reg = ols(x, y);
@@ -249,10 +250,10 @@ void analyze(const Args& a, const Panel& p, const Rows& r, const fs::path& dir) 
   if (!a.get("monthly").empty()) {
     std::istringstream in(read(a.get("monthly")));
     std::string line;
-    require(std::getline(in, line) && line == "month,price_raw,volume,shares", "cabeçalho mensal");
+    require(csv_line(in, line) && line == "month,price_raw,volume,shares", "cabeçalho mensal");
     Vec prices, v;
     int prev = 0;
-    while (std::getline(in, line)) {
+    while (csv_line(in, line)) {
       auto f = split(line);
       require(f.size() == 4, "dados mensais inválidos");
       int date = parse<int>(f[0]);
@@ -326,6 +327,7 @@ void run_all(const Args& a, const fs::path& dir, std::ostream& manifest) {
   }
   require(start + 2 < p.size(), "histórico insuficiente");
   if (a.command == "features") {
+    require(p.size() > 21, "histórico insuficiente para features");
     auto file = output(dir / "features.csv");
     file << "date,id";
     for (auto& k : registry) file << ',' << k;
@@ -382,13 +384,14 @@ void run_all(const Args& a, const fs::path& dir, std::ostream& manifest) {
     manifest << "benchmark_sha256=" << sha(raw) << '\n';
     std::istringstream file(raw);
     std::string line;
-    require(std::getline(file, line) && line == "date,return", "benchmark inválido");
+    require(csv_line(file, line) && line == "date,return", "benchmark inválido");
     for (size_t t = start + 1; t < p.size(); ++t) {
-      require(bool(std::getline(file, line)), "benchmark incompleto");
+      require(csv_line(file, line), "benchmark incompleto");
       auto row = split(line);
       require(row.size() == 2 && parse<int>(row[0]) == p[t][0].date, "benchmark desalinhado");
       reference.push_back(parse<double>(row[1]));
     }
+    require(!csv_line(file, line), "linhas excedentes no benchmark");
   }
   auto report = output(dir / "metrics.csv");
   report << "strategy,metric,value\n";

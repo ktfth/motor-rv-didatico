@@ -96,7 +96,9 @@ std::vector<Inference> fama_macbeth(const std::vector<Rows>& x, const Rows& y, s
   return out;
 }
 Metric cgo(const Vec& p, const Vec& v) {
-  require(p.size() == v.size() && p.size() >= 37 && p.back() > 0, "CGO exige 37 meses");
+  require(p.size() == v.size() && p.size() >= 37 && p.back() > 0 && std::isfinite(p.back()) &&
+              v.back() >= 0 && v.back() <= 1,
+          "CGO exige 37 meses");
   double survival = 1, price = 0, weight = 0;
   for (size_t n = 1; n <= 36; ++n) {
     size_t i = p.size() - 1 - n;
@@ -112,10 +114,14 @@ Metric cgo(const Vec& p, const Vec& v) {
 }
 Vec five_factors(const std::vector<Fundamental>& data, int decision, const Vec& next, double rf) {
   require(data.size() == next.size() && data.size() >= 6, "dados fundamentais insuficientes");
+  require(std::isfinite(rf) && std::all_of(next.begin(), next.end(),
+                                           [](double x) { return std::isfinite(x) && x >= -1; }),
+          "retorno de fator inválido");
   Vec size, book, quality, investment;
   for (auto& d : data) {
-    require(d.event <= d.available && d.available <= decision && d.size > 0,
-            "fundamento indisponível");
+    require(
+        d.event <= d.available && d.available <= decision && d.size > 0 && std::isfinite(d.size),
+        "fundamento indisponível");
     size.push_back(d.size);
     book.push_back(d.book_market);
     quality.push_back(d.profit);
@@ -143,8 +149,12 @@ Vec five_factors(const std::vector<Fundamental>& data, int decision, const Vec& 
 }
 namespace {
 void normalize(Vec& x, const Model& m) {
-  require(x.size() == m.scale.size(), "dimensão das features");
-  for (size_t j = 0; j < x.size(); ++j) x[j] = (x[j] - m.centers[j]) / m.scale[j];
+  require(x.size() == m.scale.size() && x.size() == m.centers.size(), "dimensão das features");
+  for (size_t j = 0; j < x.size(); ++j) {
+    require(m.scale[j] > 0 && std::isfinite(m.scale[j]), "escala inválida");
+    x[j] = (x[j] - m.centers[j]) / m.scale[j];
+    require(std::isfinite(x[j]), "feature não finita");
+  }
 }
 Vec hidden(const Vec& x, const Rows& h) {
   Vec v;
@@ -185,6 +195,10 @@ Model Model::load(std::istream& file) {
   require(file && version == "RVQ1" && k > 0 && k <= 1000 && t <= 1000 && h <= 128 &&
               w == (t ? 0 : (h ? h : k)) && std::isfinite(m.intercept),
           "modelo inválido");
+  const bool linear = m.kind == "linear" || m.kind == "ridge" || m.kind == "elastic";
+  require((linear && !h && !t) || (m.kind == "neural" && h && !t) ||
+              (m.kind == "tree" && !h && t == 1) || (m.kind == "boost" && !h && t),
+          "tipo de modelo incompatível com parâmetros");
   auto read = [&](size_t count) {
     Vec v(count);
     for (auto& a : v) {

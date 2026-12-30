@@ -1,3 +1,6 @@
+#include <limits>
+#include <sstream>
+
 #include <gtest/gtest.h>
 
 #include "quant/stats.hpp"
@@ -263,4 +266,41 @@ TEST(Quant, FeesAndTax) {
   c.fees.participation = 0;
   EXPECT_EQ(simulate(p, c, [](size_t, const Vec&) { return Vec{1}; }).ledger.back().equity,
             c.capital);
+}
+
+TEST(Quant, MalformedModel) {
+  for (auto text : {"RVQ1 alien 0 1 1 0 0\n0 1 1 1\n", "RVQ1 tree 0 1 1 0 0\n0 1 1 1\n",
+                    "RVQ1 linear 0 1 0 1 0\n0 1 0 0 1 1 1\n", "RVQ1 neural 0 1 1 0 0\n0 1 0 1\n"}) {
+    std::istringstream in(text);
+    EXPECT_THROW(Model::load(in), std::invalid_argument);
+  }
+}
+TEST(Quant, NonfiniteFeatures) {
+  Model model;
+  model.centers = {0};
+  model.scale = {1};
+  model.trees.push_back({0, 1, 2, 3});
+  EXPECT_THROW(model.predict({std::nan("")}), std::invalid_argument);
+  model.scale[0] = 0;
+  EXPECT_THROW(model.predict({1}), std::invalid_argument);
+}
+TEST(Quant, InvalidHistory) {
+  Scenario s;
+  s.paths = 2;
+  s.horizon = 2;
+  EXPECT_THROW(monte_carlo({-.1, -1.1}, s), std::invalid_argument);
+  s.vol = std::numeric_limits<double>::infinity();
+  EXPECT_THROW(monte_carlo({.1, .1}, s), std::invalid_argument);
+  Vec v(37, .1);
+  v.back() = -1;
+  EXPECT_THROW(cgo(Vec(37, 10), v), std::invalid_argument);
+}
+TEST(Quant, InvalidFactors) {
+  std::vector<Fundamental> data;
+  for (size_t i = 0; i < 6; ++i)
+    data.push_back({1, 2, num(i + 1), num(i % 3), num(i % 3), num(i % 3)});
+  Vec next(6, 0);
+  next[0] = std::nan("");
+  EXPECT_THROW(five_factors(data, 2, next, 0), std::invalid_argument);
+  EXPECT_THROW(five_factors(data, 2, Vec(6), std::nan("")), std::invalid_argument);
 }

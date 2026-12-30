@@ -18,6 +18,7 @@ struct Bar {
 };
 using Day = std::vector<Bar>;
 using Panel = std::vector<Day>;
+bool csv_line(std::istream&, std::string&);
 Panel read_market(std::istream&, const std::string& calendar = "");
 Panel synthetic(size_t days, size_t assets, uint64_t seed);
 void validate(const Panel&);

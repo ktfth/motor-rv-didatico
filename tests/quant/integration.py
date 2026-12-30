@@ -70,6 +70,29 @@ with tempfile.TemporaryDirectory() as folder:
                     "walk-forward", "experts", "research"]:
         run(command, command, "--days", "130", "--paths", "50")
     run("bad", "backtest", "--cap", "nan", ok=False)
+    run("empty-features", "features", "--lookback", "3", "--days", "20", ok=False)
+    data.write_text(header + "".join(rows).replace("live,1", "live,1,"))
+    run("trailing", "validate-data", *args, ok=False)
+    data.write_text(header + "".join(rows))
+
+    # Mesmas séries em CSV Windows. Cada entrada deve conter só as datas esperadas.
+    def windows_csv(path):
+        path.write_bytes(path.read_text().replace("\n", "\r\n").encode())
+
+    windows_csv(factors)
+    windows_csv(monthly)
+    win = run("win", "analyze", *args, "--monthly", monthly, "--factors", factors)
+    assert (win/"analysis.csv").read_bytes() == (analysis/"analysis.csv").read_bytes()
+    factors.write_text(factors.read_text() + factors.read_text().splitlines()[-1] + "\n")
+    run("extra-factors", "analyze", *args, "--factors", factors, ok=False)
+    monthly.write_text(monthly.read_text().rstrip().rsplit(",", 2)[0] + ",-1,100\n")
+    run("negative-volume", "analyze", *args, "--monthly", monthly, ok=False)
+    benchmark = tmp/"bench.csv"
+    benchmark.write_text("date,return\n" + "".join(f"{t},0\n" for t in range(23,111)))
+    windows_csv(benchmark)
+    run("win-bench", "risk", *args, "--benchmark", benchmark)
+    benchmark.write_text(benchmark.read_text() + "110,0\n")
+    run("extra-bench", "risk", *args, "--benchmark", benchmark, ok=False)
 
     # Referência escalar com produtos centrados observação a observação.
     from math import isclose, sqrt
